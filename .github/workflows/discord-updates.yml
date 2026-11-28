@@ -1,0 +1,70 @@
+name: JARVIS Discord Updates
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send update to Discord
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          python3 <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as f:
+              event = json.load(f)
+
+          release = event.get("release")
+
+          if release:
+              version = release["tag_name"]
+              notes = release["body"] or "New update deployed."
+              url = release["html_url"]
+              title = "⚡ SYSTEM UPDATE AVAILABLE"
+          else:
+              version = "SYSTEM TEST"
+              notes = "Discord connection established successfully."
+              url = "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/releases"
+              title = "🟢 SYSTEM ONLINE"
+
+          payload = {
+              "username": "J.A.R.V.I.S.",
+              "allowed_mentions": {"parse": []},
+              "embeds": [{
+                  "title": title,
+                  "description": (
+                      "**" + version + "**\n\n"
+                      + notes[:3500]
+                      + "\n\n[View releases](" + url + ")"
+                  ),
+                  "color": 55551,
+                  "footer": {
+                      "text": "J.A.R.V.I.S. // Automated Update Network"
+                  }
+              }]
+          }
+
+          request = urllib.request.Request(
+              os.environ["DISCORD_WEBHOOK"],
+              data=json.dumps(payload).encode(),
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "JARVIS-Update-System"
+              },
+              method="POST"
+          )
+
+          with urllib.request.urlopen(request) as response:
+              print("Transmission successful:", response.status)
+          PY
