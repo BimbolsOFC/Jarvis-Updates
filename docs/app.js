@@ -3,11 +3,13 @@ import {DeliveryQueue} from './delivery.js';
 const RELAY='https://jarvis-phone-relay.outgoingring2.chatgpt.site', $=id=>document.getElementById(id);
 let pairing=null,cipher=null,epoch='',online=false,polling=false,timer=null,delay=2000,voice=false,recognition=null,speaking=false,lastEvent=0,firstSnapshot=true,seq=0,promptInstall=null,screenPending=false,sending=false,locale='en-GB';
 const pending=new Map(),seenResults=new Set();
-let delivery=new DeliveryQueue(),protocol=1,lastFinished='',taskSnapshotSeen=false,deliveryWarning='';
+let delivery=new DeliveryQueue(),protocol=1,lastFinished='',taskSnapshotSeen=false,deliveryWarning='',activeTask=false,screenAllowed=true;
 async function saveDelivery(){if(pairing){pairing.outbox=delivery.saved();if(pairing.remember)await stored('put',pairing)}}
 function showTasks(status){
   protocol=status.protocol||1;$('taskDashboard').hidden=protocol<2;
   const rows=Array.isArray(status.tasks)?status.tasks:[],active=rows.find(row=>!row.ended);
+  const wasActive=activeTask;activeTask=!!active;screenAllowed=protocol<2||status.permissions?.screen===true;
+  if(wasActive&&!activeTask&&voice&&!speaking)hear();
   $('tasks').textContent=rows.slice(0,5).map(row=>{const plan=row.plan||{};return row.state.replaceAll('_',' ').toUpperCase()+': '+row.title+(plan.steps?.length?'\n'+plan.completed+'/'+plan.steps.length+' verified\n'+plan.steps.map((s,i)=>(i<plan.completed?'✓ ':'○ ')+s).join('\n'):'')}).join('\n\n')||'Your phone tasks will appear here.';
   $('pause').disabled=!online||!active||['paused','pausing'].includes(active.state);$('resume').disabled=!online||!active||!['paused','pausing'].includes(active.state);
   $('phonePermissions').textContent=protocol>=2?'This phone · Computer tasks: '+(status.permissions?.tasks?'on':'off')+' · Window viewing: '+(status.permissions?.screen?'on':'off')+'. Change permissions on the PC.':'';
@@ -22,7 +24,7 @@ async function stored(action,value){const db=await database();try{return await n
 async function api(path,data,auth=true){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);try{const headers={Accept:'application/json'};if(data!==undefined)headers['Content-Type']='application/json';if(auth&&pairing)headers.Authorization='Bearer '+pairing.token;const response=await fetch(RELAY+path,{method:data===undefined?'GET':'POST',headers,body:data===undefined?undefined:JSON.stringify(data),signal:controller.signal,cache:'no-store',credentials:'omit',redirect:'error'});const text=await response.text();if(text.length>2600000)throw Error('Connection response is too large.');const result=JSON.parse(text);if(!response.ok){const error=Error(result.error||'Connection failed.');error.status=response.status;throw error}return result}finally{clearTimeout(timeout)}}
 const path=action=>'/v1/'+pairing.code+'/phone/'+pairing.id+'/'+action;
 function showPaired(){ $('pairForm').hidden=true;$('session').hidden=false;$('forget').hidden=false;hint('Waiting for approval on your PC. Open MainFrame → Phone access.');connection('Checking your saved connection…') }
-function setControls(){const ready=online&&!!epoch&&!document.hidden;for(const id of ['send','stop','voice','screenButton'])$(id).disabled=!ready;$('send').disabled=!ready||sending||delivery.chatPending;if(!ready){$('pause').disabled=true;$('resume').disabled=true}}
+function setControls(){const ready=online&&!!epoch&&!document.hidden;for(const id of ['send','stop','voice','screenButton'])$(id).disabled=!ready;$('send').disabled=!ready||sending||delivery.chatPending||activeTask;$('voice').disabled=!ready||activeTask;$('screenButton').disabled=!ready||!screenAllowed;if(!ready){$('pause').disabled=true;$('resume').disabled=true}}
 async function pair(event){event.preventDefault();$('pair').disabled=true;try{
   const code=normalizeCode($('code').value),phone=await newPhone();pairing={...phone,code,name:($('phoneName').value.trim()||'My Android phone').slice(0,40),remember:$('remember').checked};
   const result=await api('/v1/'+code+'/join',{publicKey:phone.publicKey,name:pairing.name,tokenHash:hex(await sha(phone.token))},false);
@@ -69,12 +71,12 @@ async function command(action,data={}){
   catch(error){hint('Delivery is not confirmed yet. Reconnecting with the same request ID; do not send it again.');}
   schedule(300);return true;
 }
-async function send(){const text=$('message').value.trim();if(!text||sending)return;sending=true;$('send').disabled=true;try{if(await command('chat',{text}))$('message').value=''}finally{sending=false;setControls()}}
+async function send(){const text=$('message').value.trim();if(!text||sending)return;if(activeTask){hint('Finish or cancel your current phone task before sending another.');return}sending=true;$('send').disabled=true;try{if(await command('chat',{text}))$('message').value=''}finally{sending=false;setControls()}}
 function stopVoice(){voice=false;speaking=false;if(recognition)recognition.stop();if('speechSynthesis' in window)speechSynthesis.cancel();$('voice').textContent='Start voice chat'}
-function hear(){if(voice&&!speaking&&!document.hidden&&recognition)try{recognition.start()}catch{}}
+function hear(){if(voice&&!speaking&&!activeTask&&!document.hidden&&recognition)try{recognition.start()}catch{}}
 function speak(text,locale){if(!('speechSynthesis'in window))return;speaking=true;if(recognition)recognition.stop();const u=new SpeechSynthesisUtterance(text);u.lang=locale;u.onend=u.onerror=()=>{speaking=false;hear()};speechSynthesis.speak(u)}
 function toggleVoice(){if(voice){stopVoice();return}const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){hint('This browser does not support voice recognition. Use typed chat or keyboard dictation.');return}voice=true;recognition=new R();recognition.lang=locale;recognition.onresult=e=>{$('message').value=e.results[0][0].transcript;send()};recognition.onend=()=>{if(voice&&!speaking)setTimeout(hear,700)};recognition.onerror=e=>{stopVoice();hint('Microphone: '+e.error+'. Typed chat remains available.')};$('voice').textContent='End voice chat';hear()}
-async function forget(remote=true){const current=pairing;stopVoice();clearTimeout(timer);if(remote&&pairing)try{await api(path('forget'),{})}catch{}if(pairing!==current)return;pairing=null;cipher=null;epoch='';online=false;pending.clear();seenResults.clear();delivery=new DeliveryQueue();lastFinished='';taskSnapshotSeen=false;$('tasks').textContent='';$('phonePermissions').textContent='';$('chat').textContent='';$('deliveryNotice').textContent='';$('screen').removeAttribute('src');$('screen').hidden=true;$('session').hidden=true;$('pairForm').hidden=false;$('forget').hidden=true;try{await stored('delete')}catch{}setControls();hint('This phone’s saved pairing has been removed.');}
+async function forget(remote=true){const current=pairing;stopVoice();clearTimeout(timer);if(remote&&pairing)try{await api(path('forget'),{})}catch{}if(pairing!==current)return;pairing=null;cipher=null;epoch='';online=false;pending.clear();seenResults.clear();delivery=new DeliveryQueue();lastFinished='';taskSnapshotSeen=false;activeTask=false;screenAllowed=true;$('tasks').textContent='';$('phonePermissions').textContent='';$('chat').textContent='';$('deliveryNotice').textContent='';$('screen').removeAttribute('src');$('screen').hidden=true;$('session').hidden=true;$('pairForm').hidden=false;$('forget').hidden=true;try{await stored('delete')}catch{}setControls();hint('This phone’s saved pairing has been removed.');}
 $('pairForm').onsubmit=pair;$('send').onclick=send;$('message').onkeydown=event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();send()}};
 $('stop').onclick=()=>{stopVoice();command('stop')};$('voice').onclick=toggleVoice;
 $('screenButton').onclick=async()=>{if(!$('screen').hidden){$('screen').hidden=true;$('screen').removeAttribute('src');return}if(screenPending)return;screenPending=true;if(!await command('screen'))screenPending=false};
