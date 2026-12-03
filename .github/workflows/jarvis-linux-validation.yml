@@ -87,9 +87,9 @@ jobs:
           import vosk
           source=Path.cwd();verify_directory(source)
           with tempfile.TemporaryDirectory() as folder:
-              home=Path(folder);root=home/'app';(root/'venv/bin').mkdir(parents=True)
-              (root/'venv/bin/python').symlink_to(sys.executable)
-              install(source,root,home)
+              home=Path(folder);root=home/'share/jarvis-app'
+              env=os.environ.copy();env.update(HOME=str(home),XDG_DATA_HOME=str(home/'share'))
+              subprocess.run(['sh','install-linux.sh'],env=env,check=True,capture_output=True,text=True)
               assert read_json(root/'linux-state.json')['current']==VERSION
               check=subprocess.run([str(home/'.local/bin/jarvis'),'--verify-installation'],check=True,capture_output=True,text=True)
               assert 'Verified Jarvis Linux '+VERSION in check.stdout
