@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       release_id:
-        description: Numeric release ID containing the signed Linux update ZIP (drafts allowed)
+        description: Numeric asset ID of the signed Linux update ZIP
         required: true
         type: string
 permissions:
@@ -33,15 +33,19 @@ jobs:
           assert release_id.isascii() and release_id.isdigit()
           base='https://api.github.com/repos/BimbolsOFC/Jarvis-Updates'
           headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','User-Agent':'Jarvis-Linux-Validation'}
-          with urllib.request.urlopen(urllib.request.Request(base+'/releases/'+release_id,headers=headers)) as response:release=json.load(response)
-          assets=[a for a in release['assets'] if re.fullmatch(r'Jarvis-Linux-Beta-[0-9.]+\.jarvis-update\.zip',a['name'])]
-          assert len(assets)==1
-          asset=assets[0];assert 0<asset['size']<100*1024**2
+          with urllib.request.urlopen(urllib.request.Request(base+'/releases/assets/'+release_id,headers=headers)) as response:asset=json.load(response)
+          assert re.fullmatch(r'Jarvis-Linux-Beta-[0-9.]+\.jarvis-update\.zip',asset['name'])
+          assert 0<asset['size']<100*1024**2
           headers['Accept']='application/octet-stream'
           request=urllib.request.Request(base+'/releases/assets/'+str(int(asset['id'])),headers=headers)
           folder=Path(os.environ['RUNNER_TEMP'])/'jarvis-package';folder.mkdir()
           package=folder/'signed.zip'
-          with urllib.request.urlopen(request) as response:content=response.read(100*1024**2+1)
+          class AssetRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,request,fp,code,msg,headers,url):
+                  redirected=super().redirect_request(request,fp,code,msg,headers,url)
+                  if redirected is not None:redirected.remove_header('Authorization')
+                  return redirected
+          with urllib.request.build_opener(AssetRedirect()).open(request) as response:content=response.read(100*1024**2+1)
           assert len(content)==asset['size'] and 'sha256:'+hashlib.sha256(content).hexdigest()==asset['digest']
           package.write_bytes(content)
           target=folder/'app';target.mkdir()
