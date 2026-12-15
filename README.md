@@ -4,7 +4,7 @@ A personal desktop AI assistant with voice, a corner companion and optional comp
 
 ## Download Jarvis
 
-Visit the [Jarvis download website](https://bimbolsofc.github.io/Jarvis-Updates/download/) for the latest available Windows installer, features, setup instructions and release information.
+Visit the [Jarvis download website](https://jarvisai-app.pages.dev/) for the latest available Windows installer, features, setup instructions and release information.
 
 - [Latest GitHub release](https://github.com/BimbolsOFC/Jarvis-Updates/releases/latest)
 - [Phone portal](https://bimbolsofc.github.io/Jarvis-Updates/)
